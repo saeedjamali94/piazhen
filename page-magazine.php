@@ -58,7 +58,7 @@ $blog_categories = pzh_get_blog_categories();
                     <div class="swiper mag-hero-swiper">
                         <div class="swiper-wrapper">
                             <?php while ($hero_query->have_posts()): $hero_query->the_post();
-                                $thumb = pzh_post_thumb_src(get_the_ID(), 'large');
+                                $thumb = pzh_post_thumb_src(get_the_ID(), 'full');
                             ?>
                                 <div class="swiper-slide">
                                     <article class="mag-hero-slide" style="background-image: url('<?php echo esc_url($thumb); ?>');">

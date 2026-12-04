@@ -35,6 +35,9 @@ require get_template_directory() . '/inc/class-pzh-hesabfa.php';
 // Load product Hesabfa item code fields (product edit screen + variations)
 require get_template_directory() . '/inc/product-hesabfa.php';
 
+// Load Hesabfa order→invoice sync (creates a sales invoice on payment)
+require get_template_directory() . '/inc/hesabfa-invoice.php';
+
 // Load the product «اوریجینال» checkbox + card badge
 require get_template_directory() . '/inc/product-original.php';
 
@@ -4753,7 +4756,7 @@ function pzh_render_post_card($post_id) {
     $post_id = intval($post_id);
     $categories = get_the_category($post_id);
     $cat_name   = !empty($categories) ? $categories[0]->name : '';
-    $thumb      = pzh_post_thumb_src($post_id, 'medium_large');
+    $thumb      = pzh_post_thumb_src($post_id, 'full');
     $excerpt    = wp_trim_words(wp_strip_all_tags(get_post_field('post_content', $post_id)), 40, '…');
     ?>
     <article class="mag-card">
@@ -4779,7 +4782,7 @@ function pzh_render_post_card($post_id) {
  * Post thumbnail URL with a placeholder fallback: environments where the
  * uploads were not copied (or the file is missing) must not 404.
  */
-function pzh_post_thumb_src($post_id, $size = 'medium_large') {
+function pzh_post_thumb_src($post_id, $size = 'full') {
     $post_id = intval($post_id);
     $tid     = get_post_thumbnail_id($post_id);
     if ($tid) {

@@ -79,6 +79,19 @@ function pzh_settings_defaults($tab) {
             'api_key'     => '',
             'login_token' => '',
             'cache_ttl'   => '5',
+            // Order→invoice sync (inc/hesabfa-invoice.php)
+            'invoice_enabled'          => '1',
+            'invoice_status'           => '1',
+            'invoice_currency_rate'    => '10',
+            'invoice_contact'          => '',
+            'invoice_contact_auto'     => '1',
+            'invoice_project'          => '',
+            'invoice_wallet_item_code' => '',
+            'invoice_fallback_item_code' => '',
+            'invoice_number_base'     => '40000000',
+            'invoice_payment_mode'     => 'savepayment',
+            'invoice_bank_code'        => '',
+            'invoice_cash_code'        => '',
         ),
     );
 
@@ -437,6 +450,8 @@ function pzh_sanitize_setting($value, $type) {
             return is_numeric($value) ? $value : '';
         case 'digits':
             return preg_replace('/[^0-9]/', '', $value);
+        case 'choice':
+            return sanitize_text_field($value);
         case 'float':
             return floatval($value);
         case 'image':
@@ -561,6 +576,36 @@ function pzh_render_text_field($tab, $key, $label, $type = 'text', $description 
                    class="regular-text"
                    value="<?php echo esc_attr($value); ?>"
                    <?php echo $dir_attr; ?>>
+            <?php if ($description): ?>
+                <p class="description"><?php echo esc_html($description); ?></p>
+            <?php endif; ?>
+        </td>
+    </tr>
+    <?php
+}
+
+/**
+ * Render a dropdown field row (single select).
+ */
+function pzh_render_select_field($tab, $key, $label, $options, $description = '') {
+    $value = pzh_setting($tab, $key);
+    ?>
+    <tr>
+        <th scope="row">
+            <label for="pzh_<?php echo esc_attr($tab); ?>_<?php echo esc_attr($key); ?>">
+                <?php echo esc_html($label); ?>
+            </label>
+        </th>
+        <td>
+            <select id="pzh_<?php echo esc_attr($tab); ?>_<?php echo esc_attr($key); ?>"
+                    name="pzh_<?php echo esc_attr($tab); ?>[<?php echo esc_attr($key); ?>]"
+                    class="regular-text">
+                <?php foreach ($options as $opt_value => $opt_label): ?>
+                    <option value="<?php echo esc_attr($opt_value); ?>" <?php selected((string) $opt_value === (string) $value); ?>>
+                        <?php echo esc_html($opt_label); ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
             <?php if ($description): ?>
                 <p class="description"><?php echo esc_html($description); ?></p>
             <?php endif; ?>
@@ -904,6 +949,15 @@ function pzh_admin_settings_render() {
         ),
         'hesabfa' => array(
             'api_key' => 'text', 'login_token' => 'text', 'cache_ttl' => 'number',
+            'invoice_enabled' => 'choice', 'invoice_status' => 'choice',
+            'invoice_currency_rate' => 'number',
+            'invoice_contact' => 'text', 'invoice_contact_auto' => 'choice',
+            'invoice_project' => 'text',
+            'invoice_wallet_item_code' => 'text',
+            'invoice_fallback_item_code' => 'text',
+            'invoice_number_base' => 'text',
+            'invoice_payment_mode' => 'choice',
+            'invoice_bank_code' => 'text', 'invoice_cash_code' => 'text',
         ),
     );
 
@@ -1105,6 +1159,36 @@ function pzh_admin_settings_render() {
                             pzh_render_text_field('hesabfa', 'api_key', __('کلید API حسابفا', 'piazhen'), 'text', __('از پنل حسابفا → تنظیمات مالی → API دریافت می‌شود — فقط در دیتابیس ذخیره می‌شود.', 'piazhen'), 'ltr');
                             pzh_render_text_field('hesabfa', 'login_token', __('توکن ورود حسابفا', 'piazhen'), 'text', __('توکن ورود (Login Token) حسابفا — فقط در دیتابیس ذخیره می‌شود.', 'piazhen'), 'ltr');
                             pzh_render_text_field('hesabfa', 'cache_ttl', __('مدت کش موجودی (دقیقه)', 'piazhen'), 'number', __('موجودی کالاها این مدت در کش نگه داشته می‌شود تا صفحه برای هر بازدید منتظر API حسابفا نماند.', 'piazhen'), 'ltr');
+
+                            pzh_render_section_row(
+                                __('فاکتور سفارش‌ها', 'piazhen'),
+                                __('با پرداخت شدن هر سفارش، یک فاکتور فروش در حسابفا ثبت می‌شود (اقلام = محصولات سفارش با کد کالای حسابفا، کرایه = هزینه ارسال، هزینه‌های اضافه و مالیات = اضافات فاکتور؛ سهم کیف پول به‌صورت دریافت از شخص در فاکتور تسویه می‌شود).', 'piazhen')
+                            );
+                            pzh_render_select_field('hesabfa', 'invoice_enabled', __('ثبت فاکتور سفارش‌ها', 'piazhen'), array(
+                                '1' => __('فعال', 'piazhen'),
+                                '0' => __('غیرفعال', 'piazhen'),
+                            ), __('فاکتور حسابفا هنگام پرداخت سفارش (درگاه، کیف پول) و تکمیل سفارش پرداخت در محل ثبت می‌شود.', 'piazhen'));
+                            pzh_render_select_field('hesabfa', 'invoice_status', __('وضعیت فاکتور', 'piazhen'), array(
+                                '1' => __('تأییدشده', 'piazhen'),
+                                '0' => __('پیش‌نویس', 'piazhen'),
+                            ), __('پیش‌نویس روی گزارش‌های حسابفا اثر نمی‌گذارد (برای شروع آزمایشی مناسب است).', 'piazhen'));
+                            pzh_render_text_field('hesabfa', 'invoice_currency_rate', __('ضریب تبدیل مبلغ (تومان → مبلغ فاکتور)', 'piazhen'), 'number', __('مبلغ سفارش (تومان) در این ضریب ضرب می‌شود؛ اگر واحد پول حسابفا ریال است ۱۰ و اگر تومان است ۱ بگذارید.', 'piazhen'), 'ltr');
+                            pzh_render_text_field('hesabfa', 'invoice_contact', __('کد شخص پیش‌فرض (مشتریان مهمان)', 'piazhen'), 'text', __('فاکتور سفارش‌های مهمان برای این شخص ثبت می‌شود. اگر خالی باشد، برای هر مشتری یک شخص در حسابفا ساخته می‌شود.', 'piazhen'), 'ltr');
+                            pzh_render_select_field('hesabfa', 'invoice_contact_auto', __('ساخت خودکار شخص', 'piazhen'), array(
+                                '1' => __('فعال', 'piazhen'),
+                                '0' => __('غیرفعال', 'piazhen'),
+                            ), __('برای مشتریان واردشده یک شخص با اطلاعات صورتحساب ساخته و کد آن ذخیره می‌شود؛ برای مهمان‌ها هم اگر کد پیش‌فرض خالی باشد شخص ساخته می‌شود.', 'piazhen'));
+                            pzh_render_text_field('hesabfa', 'invoice_project', __('پروژه', 'piazhen'), 'text', __('نام پروژه در حسابفا که روی فاکتورهای فروشگاه ثبت می‌شود (اختیاری).', 'piazhen'));
+                            pzh_render_text_field('hesabfa', 'invoice_wallet_item_code', __('کد کالای «شارژ کیف پول»', 'piazhen'), 'text', __('برای ثبت فاکتور سفارش‌های شارژ کیف پول لازم است (کد کالا/خدمت مربوطه در حسابفا).', 'piazhen'), 'ltr');
+                            pzh_render_text_field('hesabfa', 'invoice_fallback_item_code', __('کد کالای جایگزین (محصولات بدون کد)', 'piazhen'), 'text', __('محصولاتی که کد حسابفا ندارند با این کالا در فاکتور ثبت می‌شوند (نام محصول در شرح باقی می‌ماند). اگر خالی باشد، سفارش دارای محصول بدون کد در حسابفا ثبت نمی‌شود.', 'piazhen'), 'ltr');
+                            pzh_render_text_field('hesabfa', 'invoice_number_base', __('پایه شماره فاکتور', 'piazhen'), 'text', __('شماره فاکتور حسابفا = این عدد + شماره سفارش (مثلاً ۴۰۰۱۹۸۷۵). باید بزرگ‌تر از همه شماره فاکتورهای موجود حسابفا باشد تا تداخل نکند. خالی = شماره‌گذاری خودکار حسابفا (در صورت تداخل شماره، فاکتورها به‌هم می‌ریزند — توصیه نمی‌شود).', 'piazhen'), 'ltr');
+                            pzh_render_select_field('hesabfa', 'invoice_payment_mode', __('ثبت پرداخت', 'piazhen'), array(
+                                'savepayment' => __('ثبت رسید دریافت (بانک/صندوق/شخص)', 'piazhen'),
+                                'paidstatus'  => __('فقط علامت‌گذاری «پرداخت‌شده»', 'piazhen'),
+                                'none'        => __('بدون ثبت پرداخت', 'piazhen'),
+                            ), __('«رسید دریافت» سند دقیق‌تری است: پرداخت درگاه با کد بانک، پرداخت در محل با کد صندوق و سهم کیف پول به صورت دریافت از شخص ثبت می‌شود.', 'piazhen'));
+                            pzh_render_text_field('hesabfa', 'invoice_bank_code', __('کد بانک (دریافت درگاه)', 'piazhen'), 'text', __('در حالت «ثبت رسید دریافت»، پرداخت‌های آنلاین برای این بانک ثبت می‌شوند.', 'piazhen'), 'ltr');
+                            pzh_render_text_field('hesabfa', 'invoice_cash_code', __('کد صندوق (پرداخت در محل)', 'piazhen'), 'text', __('در حالت «ثبت رسید دریافت»، پرداخت‌های در محل هنگام تکمیل سفارش برای این صندوق ثبت می‌شوند.', 'piazhen'), 'ltr');
                             break;
                     }
                     ?>

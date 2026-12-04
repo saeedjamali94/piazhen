@@ -30,6 +30,15 @@ class PZH_Hesabfa {
 
     const ENDPOINT = 'https://api.hesabfa.com/v1/item/GetQuantity';
 
+    // Invoice API (https://www.hesabfa.com/help/api/Invoice) + contacts
+    // (https://www.hesabfa.com/help/api/Contact) — used by
+    // inc/hesabfa-invoice.php to create a sales invoice per paid order.
+    const ENDPOINT_INVOICE_SAVE    = 'https://api.hesabfa.com/v1/invoice/save';
+    const ENDPOINT_INVOICE_PAYMENT = 'https://api.hesabfa.com/v1/invoice/savePayment';
+    const ENDPOINT_INVOICE_PAID    = 'https://api.hesabfa.com/v1/invoice/changePaidStatus';
+    const ENDPOINT_CONTACT_SAVE    = 'https://api.hesabfa.com/v1/contact/save';
+    const ENDPOINT_CONTACT_LIST    = 'https://api.hesabfa.com/v1/contact/getContacts';
+
     /**
      * API key from settings.
      *
@@ -197,5 +206,139 @@ class PZH_Hesabfa {
             }
         }
         return $out;
+    }
+
+    // ========================================================================
+    // Invoice + contact API
+    // ========================================================================
+
+    /**
+     * POST a JSON payload to a Hesabfa endpoint.
+     *
+     * @param string $endpoint
+     * @param array  $payload  Extra fields next to apiKey/loginToken.
+     * @return array|WP_Error Decoded JSON when Success, WP_Error otherwise.
+     */
+    public static function post($endpoint, $payload) {
+        if (!self::api_key() || !self::login_token()) {
+            return new WP_Error('pzh_hesabfa_auth', __('کلید API یا توکن ورود حسابفا تنظیم نشده است.', 'piazhen'));
+        }
+
+        $body = array_merge(
+            array(
+                'apiKey'     => self::api_key(),
+                'loginToken' => self::login_token(),
+            ),
+            $payload
+        );
+
+        $response = wp_remote_post($endpoint, array(
+            'timeout' => 15,
+            'headers' => array('Content-Type' => 'application/json'),
+            'body'    => wp_json_encode($body),
+        ));
+
+        if (is_wp_error($response)) {
+            return $response;
+        }
+
+        $code = wp_remote_retrieve_response_code($response);
+        if ($code !== 200) {
+            return new WP_Error('pzh_hesabfa_http', sprintf(__('حسابفا پاسخ HTTP %d داد.', 'piazhen'), $code));
+        }
+
+        $json = json_decode(wp_remote_retrieve_body($response), true);
+        if (!is_array($json)) {
+            return new WP_Error('pzh_hesabfa_parse', __('پاسخ حسابفا قابل خواندن نبود.', 'piazhen'));
+        }
+        if (empty($json['Success'])) {
+            return new WP_Error('pzh_hesabfa_api', sprintf(
+                '[%s] %s',
+                isset($json['ErrorCode']) ? $json['ErrorCode'] : '?',
+                (isset($json['ErrorMessage']) && $json['ErrorMessage'] !== '')
+                    ? $json['ErrorMessage']
+                    : __('خطای ناشناخته حسابفا', 'piazhen')
+            ));
+        }
+
+        return $json;
+    }
+
+    /**
+     * Create or update an invoice (invoice/save). Without a `number` Hesabfa
+     * assigns its own next invoice number.
+     *
+     * @param array $invoice Invoice object (fields per the Invoice API docs).
+     * @return array|WP_Error Success response; Result holds Number and Id.
+     */
+    public static function save_invoice($invoice) {
+        return self::post(self::ENDPOINT_INVOICE_SAVE, array('invoice' => $invoice));
+    }
+
+    /**
+     * Record a receipt/payment against an invoice (invoice/savePayment).
+     * Exactly one of accountPath / contactCode / bankCode / cashCode /
+     * pettyCashCode must be set; transactionNumber is required.
+     *
+     * @return array|WP_Error
+     */
+    public static function save_payment($payment) {
+        return self::post(self::ENDPOINT_INVOICE_PAYMENT, $payment);
+    }
+
+    /**
+     * Mark a sales invoice (type 0) as paid/unpaid (invoice/changePaidStatus).
+     * Only works on confirmed invoices.
+     *
+     * @return array|WP_Error
+     */
+    public static function mark_invoice_paid($number, $paid = true) {
+        return self::post(self::ENDPOINT_INVOICE_PAID, array(
+            'number' => $number,
+            'type'   => 0,
+            'paid'   => (bool) $paid,
+        ));
+    }
+
+    /**
+     * Create or update a contact (contact/save). Without a `code` a new
+     * contact is created; with an existing code it is updated.
+     *
+     * @return array|WP_Error Success response; Result holds Code and Id.
+     */
+    public static function save_contact($contact) {
+        return self::post(self::ENDPOINT_CONTACT_SAVE, array('contact' => $contact));
+    }
+
+    /**
+     * Find a contact by a property (contact/getContacts) — best effort.
+     *
+     * @param string $property One of Code, Name, NationalCode, Mobile, Email.
+     * @param string $value
+     * @return string Contact code, or '' when not found / on error.
+     */
+    public static function find_contact($property, $value) {
+        $value = trim((string) $value);
+        if ($value === '' || !in_array($property, array('Code', 'Name', 'NationalCode', 'Mobile', 'Email'), true)) {
+            return '';
+        }
+
+        $result = self::post(self::ENDPOINT_CONTACT_LIST, array(
+            'queryInfo' => array(
+                'sortBy'   => 'Code',
+                'sortDesc' => false,
+                'take'     => 1,
+                'skip'     => 0,
+                'filters'  => array(
+                    array('property' => $property, 'operator' => '=', 'value' => $value),
+                ),
+            ),
+        ));
+
+        if (is_wp_error($result) || empty($result['Result']['List'])) {
+            return '';
+        }
+        $first = $result['Result']['List'][0];
+        return isset($first['Code']) ? (string) $first['Code'] : '';
     }
 }
