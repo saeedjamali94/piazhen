@@ -228,9 +228,23 @@ while (have_posts()): the_post();
                             if ($is_variable) {
                                 $pzh_var_stocks = PZH_Hesabfa::stocks($product->get_children());
                                 if (!empty($pzh_var_stocks)) {
+                                    // All variations of a variable product share one
+                                    // Hesabfa item code, so each reports the same
+                                    // quantity — count each unique code once. Summing
+                                    // per variation would multiply the real stock by
+                                    // the variation count (e.g. 7 × N instead of 7).
                                     $pzh_stock_sum = 0.0;
-                                    foreach ($pzh_var_stocks as $pzh_s) {
-                                        $pzh_stock_sum += $pzh_s['quantity'];
+                                    $pzh_seen_codes = array();
+                                    foreach ($product->get_children() as $pzh_var_id) {
+                                        if (!isset($pzh_var_stocks[$pzh_var_id])) {
+                                            continue;
+                                        }
+                                        $pzh_code = PZH_Hesabfa::product_code($pzh_var_id);
+                                        if ($pzh_code === '' || isset($pzh_seen_codes[$pzh_code])) {
+                                            continue;
+                                        }
+                                        $pzh_seen_codes[$pzh_code] = true;
+                                        $pzh_stock_sum += $pzh_var_stocks[$pzh_var_id]['quantity'];
                                     }
                                     $hesabfa_stock = array('quantity' => $pzh_stock_sum, 'in_stock' => $pzh_stock_sum > 0);
                                 } else {
