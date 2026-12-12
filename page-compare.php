@@ -39,31 +39,6 @@ $ids = array_map(function ($p) { return $p->get_id(); }, $products);
 $count = count($products);
 $compare_url = pzh_compare_page_url();
 $shop_url = function_exists('wc_get_page_permalink') ? wc_get_page_permalink('shop') : home_url('/shop/');
-
-/** One brand attribute value for the برند row (empty when the shop has none). */
-$get_brand = function ($product) {
-    foreach (array('برند', 'pa_برند', 'brand', 'pa_brand') as $name) {
-        $value = trim($product->get_attribute($name));
-        if ($value !== '') {
-            return $value;
-        }
-    }
-    return '';
-};
-
-/** Top-level category name for the نوع محصول row. */
-$get_type_label = function ($product) {
-    $terms = get_the_terms($product->get_id(), 'product_cat');
-    if ($terms && !is_wp_error($terms)) {
-        foreach ($terms as $term) {
-            if (empty($term->parent)) {
-                return $term->name;
-            }
-        }
-        return $terms[0]->name;
-    }
-    return '';
-};
 ?>
 
 <div class="container">
@@ -144,17 +119,13 @@ $get_type_label = function ($product) {
 
         <div class="pzh-cmp__specs" style="grid-template-columns: 342px repeat(<?php echo $count; ?>, 475px);">
             <?php
-            $rows = array(
-                array('label' => __('نام محصول', 'piazhen'), 'values' => array_map(function ($p) { return $p->get_name(); }, $products), 'first' => true),
-                array('label' => __('برند', 'piazhen'), 'values' => array_map(function ($p) use ($get_brand) { $v = $get_brand($p); return $v !== '' ? $v : '—'; }, $products), 'first' => false),
-                array('label' => __('نوع محصول', 'piazhen'), 'values' => array_map(function ($p) use ($get_type_label) { $v = $get_type_label($p); return $v !== '' ? $v : '—'; }, $products), 'first' => false),
-            );
+            $rows = pzh_get_compare_rows($products);
             foreach ($rows as $row):
                 $first = !empty($row['first']);
                 ?>
-                <div class="pzh-cmp-spec pzh-cmp-spec--label <?php echo $first ? 'is-first' : ''; ?>"><?php echo esc_html($row['label']); ?></div>
+                <div class="pzh-cmp-spec pzh-cmp-spec--label <?php echo $first ? 'is-first' : ''; ?>"><?php echo esc_html(pzh_fa_num($row['label'])); ?></div>
                 <?php foreach ($row['values'] as $value): ?>
-                <div class="pzh-cmp-spec <?php echo $first ? 'is-first' : ''; ?>"><?php echo esc_html($value); ?></div>
+                <div class="pzh-cmp-spec <?php echo $first ? 'is-first' : ''; ?>"><?php echo !empty($row['html']) ? wp_kses_post($value) : esc_html($value); ?></div>
                 <?php endforeach; ?>
             <?php endforeach; ?>
         </div>

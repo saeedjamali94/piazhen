@@ -28,41 +28,9 @@ while (have_posts()): the_post();
     // Some products carry a specs <table> inside the short description.
     // Extract its rows so they render as the mockup's spec panels (instead of
     // the raw HTML table), leaving any surrounding text as the subtitle.
-    // Two table variants exist in the data: label-first rows (default) and
-    // value-first rows (dir="ltr" tables) — both are normalized to label/value.
-    $excerpt_html  = $product->get_short_description();
-    $excerpt_text  = '';
-    $excerpt_specs = array();
-    if ($excerpt_html) {
-        if (stripos($excerpt_html, '<table') !== false) {
-            $excerpt_text = trim(strip_tags(preg_replace('#<table[^>]*>.*?</table>#is', ' ', $excerpt_html)));
-            if (preg_match('#<table[^>]*>(.*?)</table>#is', $excerpt_html, $table_match)) {
-                $is_ltr      = (bool) preg_match('#dir\s*=\s*["\']\s*ltr#i', $table_match[0]);
-                $rows_source = $table_match[1];
-                if (preg_match('#<tbody[^>]*>(.*?)</tbody>#is', $table_match[1], $tbody_match)) {
-                    $rows_source = $tbody_match[1]; // skip <thead> header rows
-                }
-                preg_match_all('#<tr[^>]*>(.*?)</tr>#is', $rows_source, $row_matches);
-                foreach ($row_matches[1] as $row_html) {
-                    preg_match_all('#<t[dh][^>]*>(.*?)</t[dh]>#is', $row_html, $cell_matches);
-                    $cells = array();
-                    foreach ($cell_matches[1] as $cell_html) {
-                        $cell = trim(strip_tags($cell_html));
-                        if ($cell !== '') {
-                            $cells[] = $cell;
-                        }
-                    }
-                    if (count($cells) >= 2) {
-                        $label = $is_ltr ? $cells[1] : $cells[0];
-                        $value = $is_ltr ? $cells[0] : $cells[1];
-                        $excerpt_specs[$label] = $value;
-                    }
-                }
-            }
-        } else {
-            $excerpt_text = trim(strip_tags($excerpt_html));
-        }
-    }
+    $excerpt        = pzh_get_excerpt_specs($product_id);
+    $excerpt_text   = $excerpt['text'];
+    $excerpt_specs  = $excerpt['specs'];
     $faqs            = pzh_get_product_faqs($product_id);
     $related_ids     = pzh_get_related_products($product_id, 10);
     $whatsapp_number = pzh_whatsapp_number();
@@ -224,36 +192,7 @@ while (have_posts()): the_post();
                             <!-- Hesabfa stock (status + count) — hidden when the
                                  product isn't mapped to a Hesabfa item or the
                                  API is unreachable -->
-                            <?php
-                            if ($is_variable) {
-                                $pzh_var_stocks = PZH_Hesabfa::stocks($product->get_children());
-                                if (!empty($pzh_var_stocks)) {
-                                    // All variations of a variable product share one
-                                    // Hesabfa item code, so each reports the same
-                                    // quantity — count each unique code once. Summing
-                                    // per variation would multiply the real stock by
-                                    // the variation count (e.g. 7 × N instead of 7).
-                                    $pzh_stock_sum = 0.0;
-                                    $pzh_seen_codes = array();
-                                    foreach ($product->get_children() as $pzh_var_id) {
-                                        if (!isset($pzh_var_stocks[$pzh_var_id])) {
-                                            continue;
-                                        }
-                                        $pzh_code = PZH_Hesabfa::product_code($pzh_var_id);
-                                        if ($pzh_code === '' || isset($pzh_seen_codes[$pzh_code])) {
-                                            continue;
-                                        }
-                                        $pzh_seen_codes[$pzh_code] = true;
-                                        $pzh_stock_sum += $pzh_var_stocks[$pzh_var_id]['quantity'];
-                                    }
-                                    $hesabfa_stock = array('quantity' => $pzh_stock_sum, 'in_stock' => $pzh_stock_sum > 0);
-                                } else {
-                                    $hesabfa_stock = null;
-                                }
-                            } else {
-                                $hesabfa_stock = PZH_Hesabfa::product_stock($product_id);
-                            }
-                            ?>
+                            <?php $hesabfa_stock = pzh_get_hesabfa_stock($product); ?>
                             <?php if ($hesabfa_stock): ?>
                                 <div class="product-stock <?php echo $hesabfa_stock['in_stock'] ? 'product-stock--in' : 'product-stock--out'; ?>">
                                     <?php if ($hesabfa_stock['in_stock']): ?>

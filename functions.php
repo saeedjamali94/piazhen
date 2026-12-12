@@ -1680,6 +1680,48 @@ function pzh_variable_has_stock($product) {
 }
 
 /**
+ * Hesabfa stock for a product. Variable products sum their variations'
+ * quantities per unique Hesabfa item code — all variations of a product
+ * share one code, so summing per variation would multiply the real stock.
+ * Returns array('quantity' => float, 'in_stock' => bool), or null when the
+ * product is not mapped to Hesabfa or the API is unreachable.
+ */
+function pzh_get_hesabfa_stock($product) {
+    if (!class_exists('PZH_Hesabfa')) {
+        return null;
+    }
+
+    if (!$product->is_type('variable')) {
+        return PZH_Hesabfa::product_stock($product->get_id());
+    }
+
+    $stocks = PZH_Hesabfa::stocks($product->get_children());
+    if (empty($stocks)) {
+        return null;
+    }
+
+    $sum  = 0.0;
+    $seen = array();
+    foreach ($product->get_children() as $variation_id) {
+        if (!isset($stocks[$variation_id])) {
+            continue;
+        }
+        $code = PZH_Hesabfa::product_code($variation_id);
+        if ($code === '' || isset($seen[$code])) {
+            continue;
+        }
+        $seen[$code] = true;
+        $sum += $stocks[$variation_id]['quantity'];
+    }
+
+    if (empty($seen)) {
+        return null;
+    }
+
+    return array('quantity' => $sum, 'in_stock' => $sum > 0);
+}
+
+/**
  * Variation picker data: attributes as chips (text) or swatches (colors),
  * resolved from WooCommerce data only — no plugins.
  */
@@ -1942,6 +1984,169 @@ add_action('init', 'pzh_compare_page_id');
 function pzh_compare_page_url() {
     $id = pzh_compare_page_id();
     return $id ? get_permalink($id) : home_url('/compare/');
+}
+
+/** Brand for the compare page: product_brand taxonomy first, attribute fallback. */
+function pzh_get_compare_brand($product) {
+    $value = pzh_get_product_brand($product->get_id());
+    if ($value !== '') {
+        return $value;
+    }
+    foreach (array('برند', 'pa_برند', 'brand', 'pa_brand') as $name) {
+        $value = trim($product->get_attribute($name));
+        if ($value !== '') {
+            return $value;
+        }
+    }
+    return '';
+}
+
+/** Top-level category name for the compare page's نوع محصول row. */
+function pzh_get_compare_type_label($product) {
+    $terms = get_the_terms($product->get_id(), 'product_cat');
+    if ($terms && !is_wp_error($terms)) {
+        foreach ($terms as $term) {
+            if (empty($term->parent)) {
+                return $term->name;
+            }
+        }
+        return $terms[0]->name;
+    }
+    return '';
+}
+
+/**
+ * Build the compare page's specs rows: one entry per row with a label and
+ * one value per product ('—' when a product has no value for that row).
+ * Rows marked 'html' carry price markup and render without escaping.
+ */
+function pzh_get_compare_rows($products) {
+    $rows = array();
+
+    $rows[] = array(
+        'label'  => __('نام محصول', 'piazhen'),
+        'values' => array_map(function ($p) { return $p->get_name(); }, $products),
+        'html'   => false,
+        'first'  => true,
+    );
+
+    $rows[] = array(
+        'label'  => __('برند', 'piazhen'),
+        'values' => array_map(function ($p) { $v = pzh_get_compare_brand($p); return $v !== '' ? $v : '—'; }, $products),
+        'html'   => false,
+        'first'  => false,
+    );
+
+    $rows[] = array(
+        'label'  => __('نوع محصول', 'piazhen'),
+        'values' => array_map(function ($p) { $v = pzh_get_compare_type_label($p); return $v !== '' ? $v : '—'; }, $products),
+        'html'   => false,
+        'first'  => false,
+    );
+
+    // قیمت: regular price struck through when on sale (variable → min prices)
+    $rows[] = array(
+        'label'  => __('قیمت', 'piazhen'),
+        'values' => array_map(function ($p) {
+            $price = pzh_get_product_price($p);
+            if ($price <= 0) {
+                return '—';
+            }
+            $regular = $p->is_on_sale() ? pzh_get_product_regular_price($p) : 0;
+            $html = '';
+            if ($regular > 0 && $regular > $price) {
+                $html .= '<del>' . wc_price($regular) . '</del> ';
+            }
+            return $html . wc_price($price);
+        }, $products),
+        'html'   => true,
+        'first'  => false,
+    );
+
+    // وضعیت موجودی: Hesabfa quantity when available, WC status as fallback
+    $rows[] = array(
+        'label'  => __('وضعیت موجودی', 'piazhen'),
+        'values' => array_map(function ($p) {
+            $stock = pzh_get_hesabfa_stock($p);
+            if ($stock) {
+                return $stock['in_stock']
+                    ? __('موجود', 'piazhen') . ' — ' . pzh_fa_num(number_format($stock['quantity'])) . ' ' . __('عدد', 'piazhen')
+                    : __('ناموجود', 'piazhen');
+            }
+            return pzh_variable_has_stock($p) ? __('موجود', 'piazhen') : __('ناموجود', 'piazhen');
+        }, $products),
+        'html'   => false,
+        'first'  => false,
+    );
+
+    // Variation attributes (رنگ / سایز / گارانتی ...): one row per attribute,
+    // the value lists every option the product offers.
+    $variation_labels = array();
+    $variation_maps   = array();
+    foreach ($products as $p) {
+        $map = array();
+        foreach (pzh_get_variation_picker_data($p) as $attribute) {
+            $option_labels = array();
+            foreach ($attribute['items'] as $item) {
+                $option_labels[] = $item['label'];
+            }
+            $map[$attribute['label']] = implode('، ', $option_labels);
+            if (!isset($variation_labels[$attribute['label']])) {
+                $variation_labels[$attribute['label']] = true;
+            }
+        }
+        $variation_maps[] = $map;
+    }
+    foreach (array_keys($variation_labels) as $label) {
+        $rows[] = array(
+            'label'  => $label,
+            'values' => array_map(function ($map) use ($label) {
+                return isset($map[$label]) ? pzh_fa_num($map[$label]) : '—';
+            }, $variation_maps),
+            'html'   => false,
+            'first'  => false,
+        );
+    }
+
+    // Technical specs: the short-description specs table takes priority over
+    // the canonical attributes/weight/dimensions/SKU (same as the single page).
+    $spec_labels = array();
+    $spec_maps   = array();
+    foreach ($products as $p) {
+        $excerpt = pzh_get_excerpt_specs($p->get_id());
+        $map     = $excerpt['specs'] + pzh_get_product_specs($p->get_id());
+        foreach (array_keys($map) as $label) {
+            if (!isset($spec_labels[$label])) {
+                $spec_labels[$label] = true;
+            }
+        }
+        $spec_maps[] = $map;
+    }
+    foreach (array_keys($spec_labels) as $label) {
+        $rows[] = array(
+            'label'  => $label,
+            'values' => array_map(function ($map) use ($label) {
+                return isset($map[$label]) ? pzh_fa_num($map[$label]) : '—';
+            }, $spec_maps),
+            'html'   => false,
+            'first'  => false,
+        );
+    }
+
+    // اصالت کالا: only shown when at least one compared product is original
+    $original_values = array_map(function ($p) {
+        return pzh_is_original($p->get_id()) ? __('اوریجینال', 'piazhen') : '—';
+    }, $products);
+    if (in_array(__('اوریجینال', 'piazhen'), $original_values, true)) {
+        $rows[] = array(
+            'label'  => __('اصالت کالا', 'piazhen'),
+            'values' => $original_values,
+            'html'   => false,
+            'first'  => false,
+        );
+    }
+
+    return $rows;
 }
 
 /**
@@ -5489,6 +5694,59 @@ add_filter('woocommerce_enqueue_styles', '__return_empty_array');
 // ============================================================================
 // Single Product Helpers
 // ============================================================================
+
+/**
+ * Parse the specs <table> some products carry inside the short description.
+ * Returns the leftover text (subtitle) and the normalized label => value
+ * rows. Two table variants exist in the data: label-first rows (default) and
+ * value-first rows (dir="ltr" tables) — both are normalized to label/value.
+ */
+function pzh_get_excerpt_specs($product_id) {
+    $product = wc_get_product($product_id);
+    if (!$product) {
+        return array('text' => '', 'specs' => array());
+    }
+
+    $excerpt_html  = $product->get_short_description();
+    $excerpt_text  = '';
+    $excerpt_specs = array();
+
+    if ($excerpt_html) {
+        if (stripos($excerpt_html, '<table') !== false) {
+            $excerpt_text = trim(strip_tags(preg_replace('#<table[^>]*>.*?</table>#is', ' ', $excerpt_html)));
+            if (preg_match('#<table[^>]*>(.*?)</table>#is', $excerpt_html, $table_match)) {
+                $is_ltr      = (bool) preg_match('#dir\s*=\s*["\']\s*ltr#i', $table_match[0]);
+                $rows_source = $table_match[1];
+                if (preg_match('#<tbody[^>]*>(.*?)</tbody>#is', $table_match[1], $tbody_match)) {
+                    $rows_source = $tbody_match[1]; // skip <thead> header rows
+                }
+                preg_match_all('#<tr[^>]*>(.*?)</tr>#is', $rows_source, $row_matches);
+                foreach ($row_matches[1] as $row_html) {
+                    preg_match_all('#<t[dh][^>]*>(.*?)</t[dh]>#is', $row_html, $cell_matches);
+                    $cells = array();
+                    foreach ($cell_matches[1] as $cell_html) {
+                        $cell = trim(strip_tags($cell_html));
+                        if ($cell !== '') {
+                            $cells[] = $cell;
+                        }
+                    }
+                    if (count($cells) >= 2) {
+                        $label = $is_ltr ? $cells[1] : $cells[0];
+                        $value = $is_ltr ? $cells[0] : $cells[1];
+                        $excerpt_specs[$label] = $value;
+                    }
+                }
+            }
+        } else {
+            $excerpt_text = trim(strip_tags($excerpt_html));
+        }
+    }
+
+    return array(
+        'text'  => $excerpt_text,
+        'specs' => $excerpt_specs,
+    );
+}
 
 /**
  * Get product brand name
