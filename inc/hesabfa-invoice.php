@@ -35,9 +35,11 @@
  *  - Amounts are converted from the store unit (Toman) by the configured
  *    currency rate (default 10 → Rial). A final rounding line guarantees the
  *    invoice sums exactly to the order total in the Hesabfa currency.
- *  - Invoice number: base + order id (configurable invoice_number_base) —
- *    Hesabfa auto-numbering can duplicate existing numbers, and a
- *    deterministic number makes re-runs idempotent.
+ *  - Invoice number: base + order id (configurable invoice_number_base),
+ *    checked against Hesabfa before use — a colliding number is skipped for
+ *    the next free one, because invoice/save EDITS the existing invoice when
+ *    the sent number already exists. A re-run after a lost response reuses
+ *    the order's own invoice (same Reference → update).
  *  - Customers: logged-in users get a Hesabfa contact created once and cached
  *    in user meta (_pzh_hesabfa_contact_code); guests are looked up by
  *    national ID, otherwise a contact is auto-created (or the configured
@@ -87,6 +89,34 @@ function pzh_hesabfa_en_digits($value) {
         '٫' => '.', '٬' => ',',
     );
     return strtr((string) $value, $map);
+}
+
+/**
+ * Keep only the digits of a value (Persian/Arabic digits converted first).
+ * Hesabfa rejects non-numeric phone/national-code values, so contact fields
+ * are sent through this before the API call.
+ *
+ * @param string $value
+ * @return string '' when no digit remains.
+ */
+function pzh_hesabfa_digits_only($value) {
+    return preg_replace('/\D+/', '', pzh_hesabfa_en_digits($value));
+}
+
+/**
+ * Normalized phone number for Hesabfa: digits only, and the +98 / 0098
+ * country code rewritten to the leading-zero mobile format (e.g.
+ * +989352970353 → 09352970353) so all numbers are stored the same way.
+ *
+ * @param string $value
+ * @return string '' when no digit remains.
+ */
+function pzh_hesabfa_phone_digits($value) {
+    $phone = pzh_hesabfa_digits_only($value);
+    if (preg_match('/^(?:0098|98)(9\d{9})$/', $phone, $m)) {
+        return '0' . $m[1];
+    }
+    return $phone;
 }
 
 /**
@@ -344,18 +374,17 @@ function pzh_hesabfa_create_invoice($order) {
         $invoice['project'] = $project;
     }
 
-    // Deterministic invoice number. Their Hesabfa auto-numbering can assign
-    // numbers that duplicate existing invoices (seen live: a new draft got
-    // number 1000 which a confirmed invoice already had). A number derived
-    // from the order id is unique, human-readable, and makes a re-run after a
-    // lost response idempotent (same number → update, not a duplicate).
-    // Numeric base → base + order id; non-numeric base → base . order id;
-    // empty base → Hesabfa auto-numbering.
-    $number_base = trim((string) pzh_setting('hesabfa', 'invoice_number_base'));
-    if ($number_base !== '') {
-        $invoice['number'] = ctype_digit($number_base)
-            ? (string) (intval($number_base) + intval($order->get_id()))
-            : $number_base . $order->get_id();
+    // Unique invoice number. invoice/save EDITS the existing invoice when the
+    // sent number already exists, so the candidate (base + order id) is
+    // checked against Hesabfa first; a colliding number is skipped for the
+    // next free one. A re-run after a lost response reuses this order's own
+    // invoice (same Reference → update). Empty base → auto-numbering.
+    $number = pzh_hesabfa_invoice_number_for_order($order);
+    if (is_wp_error($number)) {
+        return $number;
+    }
+    if ($number !== '') {
+        $invoice['number'] = $number;
     }
 
     $response = PZH_Hesabfa::save_invoice($invoice);
@@ -383,6 +412,60 @@ function pzh_hesabfa_create_invoice($order) {
 }
 
 /**
+ * A Hesabfa invoice number for the order that never collides with an
+ * existing Hesabfa invoice.
+ *
+ * The candidate (base + order id, or base . order id for a non-numeric base)
+ * is checked against Hesabfa with invoice/get before use: if that number
+ * already belongs to another invoice it is skipped for the next free one,
+ * because invoice/save would EDIT the existing invoice. If the existing
+ * invoice is this order's own (same Reference — e.g. a re-run after a lost
+ * response), the number is returned so invoice/save updates it instead of
+ * creating a sibling.
+ *
+ * Empty invoice_number_base → '' → Hesabfa auto-numbering (unchanged).
+ *
+ * @param WC_Order $order
+ * @return string|WP_Error Number, '' for auto-numbering, WP_Error on failure.
+ */
+function pzh_hesabfa_invoice_number_for_order($order) {
+    $number_base = trim((string) pzh_setting('hesabfa', 'invoice_number_base'));
+    if ($number_base === '') {
+        return '';
+    }
+
+    $numeric   = ctype_digit($number_base);
+    $suffix    = intval($order->get_id());
+    $reference = 'PZ-' . $order->get_id();
+
+    // 10 attempts: one collision (e.g. a manually created invoice) is normal;
+    // more means the base overlaps a run of existing numbers and the admin
+    // should raise it in the settings.
+    for ($attempt = 0; $attempt < 10; $attempt++) {
+        $candidate = $numeric
+            ? (string) (intval($number_base) + $suffix)
+            : $number_base . $suffix;
+
+        $existing = PZH_Hesabfa::get_invoice($candidate);
+        if (is_wp_error($existing)) {
+            return $existing;
+        }
+        if ($existing === null) {
+            return $candidate; // free
+        }
+        if (isset($existing['Reference']) && (string) $existing['Reference'] === $reference) {
+            return $candidate; // this order's own invoice → update it
+        }
+        $suffix++;
+    }
+
+    return new WP_Error('pzh_hesabfa_number', sprintf(
+        __('هیچ شماره خالی‌ای از «%s» به بعد در حسابفا پیدا نشد — «پایه شماره فاکتور» را بزرگ‌تر کنید.', 'piazhen'),
+        $number_base
+    ));
+}
+
+/**
  * Hesabfa contact code for the order's customer.
  *
  * Resolution order: cached per-user contact → national-ID / mobile lookup in
@@ -403,7 +486,7 @@ function pzh_hesabfa_resolve_contact($order) {
     }
 
     // Best-effort dedupe: look the customer up by national ID, then by mobile.
-    $national_id = pzh_hesabfa_en_digits((string) $order->get_meta('billing_national_id'));
+    $national_id = pzh_hesabfa_digits_only((string) $order->get_meta('billing_national_id'));
     if ($national_id !== '') {
         $found = PZH_Hesabfa::find_contact('NationalCode', $national_id);
         if ($found !== '') {
@@ -413,7 +496,7 @@ function pzh_hesabfa_resolve_contact($order) {
             return $found;
         }
     }
-    $phone = pzh_hesabfa_en_digits((string) $order->get_billing_phone());
+    $phone = pzh_hesabfa_phone_digits((string) $order->get_billing_phone());
     if ($phone !== '') {
         $found = PZH_Hesabfa::find_contact('Mobile', $phone);
         if ($found !== '') {
@@ -455,26 +538,33 @@ function pzh_hesabfa_resolve_contact($order) {
  * @return array
  */
 function pzh_hesabfa_build_contact($order, $national_id = '') {
-    $phone = pzh_hesabfa_en_digits((string) $order->get_billing_phone());
+    $phone = pzh_hesabfa_phone_digits((string) $order->get_billing_phone());
 
-    return array(
+    $contact = array(
         'name'         => pzh_hesabfa_contact_name($order),
         'firstName'    => (string) $order->get_billing_first_name(),
         'lastName'     => (string) $order->get_billing_last_name(),
         'contactType'  => 1, // حقیقی
-        'nationalCode' => $national_id,
-        'mobile'       => $phone,
-        'phone'        => $phone,
+        'nationalCode' => pzh_hesabfa_digits_only($national_id),
         'email'        => (string) $order->get_billing_email(),
         'address'      => trim((string) $order->get_billing_address_1() . ' ' . (string) $order->get_billing_address_2()),
         'city'         => (string) $order->get_billing_city(),
         'state'        => (string) $order->get_billing_state(),
-        'postalCode'   => pzh_hesabfa_en_digits((string) $order->get_billing_postcode()),
+        'postalCode'   => pzh_hesabfa_digits_only((string) $order->get_billing_postcode()),
         'isCustomer'   => true,
         'isVendor'     => false,
         'tag'          => intval($order->get_customer_id()) ? 'پیاژن' : 'پیاژن-مهمان',
         'active'       => true,
     );
+
+    // Phone is sent digits-only (Hesabfa rejects e.g. "0912-345-6789" with
+    // [199] Phone-Must-Be-Number) and dropped entirely when nothing is left.
+    if ($phone !== '') {
+        $contact['mobile'] = $phone;
+        $contact['phone']  = $phone;
+    }
+
+    return $contact;
 }
 
 /**

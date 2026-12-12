@@ -34,6 +34,7 @@ class PZH_Hesabfa {
     // (https://www.hesabfa.com/help/api/Contact) — used by
     // inc/hesabfa-invoice.php to create a sales invoice per paid order.
     const ENDPOINT_INVOICE_SAVE    = 'https://api.hesabfa.com/v1/invoice/save';
+    const ENDPOINT_INVOICE_GET     = 'https://api.hesabfa.com/v1/invoice/get';
     const ENDPOINT_INVOICE_PAYMENT = 'https://api.hesabfa.com/v1/invoice/savePayment';
     const ENDPOINT_INVOICE_PAID    = 'https://api.hesabfa.com/v1/invoice/changePaidStatus';
     const ENDPOINT_CONTACT_SAVE    = 'https://api.hesabfa.com/v1/contact/save';
@@ -217,9 +218,13 @@ class PZH_Hesabfa {
      *
      * @param string $endpoint
      * @param array  $payload  Extra fields next to apiKey/loginToken.
-     * @return array|WP_Error Decoded JSON when Success, WP_Error otherwise.
+     * @param bool   $allow_failed_response Return the decoded body even when
+     *                                      Success is false (callers that need
+     *                                      to inspect ErrorCode themselves).
+     * @return array|WP_Error Decoded JSON when Success (or when allowed),
+     *                        WP_Error otherwise.
      */
-    public static function post($endpoint, $payload) {
+    public static function post($endpoint, $payload, $allow_failed_response = false) {
         if (!self::api_key() || !self::login_token()) {
             return new WP_Error('pzh_hesabfa_auth', __('کلید API یا توکن ورود حسابفا تنظیم نشده است.', 'piazhen'));
         }
@@ -252,6 +257,9 @@ class PZH_Hesabfa {
             return new WP_Error('pzh_hesabfa_parse', __('پاسخ حسابفا قابل خواندن نبود.', 'piazhen'));
         }
         if (empty($json['Success'])) {
+            if ($allow_failed_response) {
+                return $json;
+            }
             return new WP_Error('pzh_hesabfa_api', sprintf(
                 '[%s] %s',
                 isset($json['ErrorCode']) ? $json['ErrorCode'] : '?',
@@ -273,6 +281,48 @@ class PZH_Hesabfa {
      */
     public static function save_invoice($invoice) {
         return self::post(self::ENDPOINT_INVOICE_SAVE, array('invoice' => $invoice));
+    }
+
+    /**
+     * Fetch one sales invoice by number (invoice/get).
+     *
+     * Used to check a candidate invoice number before invoice/save, because
+     * invoice/save EDITS the existing invoice when the sent number already
+     * exists.
+     *
+     * @param string|int $number
+     * @return array|null|WP_Error Invoice Result array when found, null when
+     *                             no invoice has that number (ErrorCode 112),
+     *                             WP_Error on any other failure.
+     */
+    public static function get_invoice($number) {
+        $number = trim((string) $number);
+        if ($number === '') {
+            return new WP_Error('pzh_hesabfa_number', __('شماره فاکتور برای جستجو ارسال نشد.', 'piazhen'));
+        }
+
+        $result = self::post(self::ENDPOINT_INVOICE_GET, array(
+            'number' => ctype_digit($number) ? intval($number) : $number,
+            'type'   => 0, // فروش
+        ), true);
+
+        if (is_wp_error($result)) {
+            return $result;
+        }
+        if (!empty($result['Success']) && isset($result['Result'])) {
+            return $result['Result'];
+        }
+        // 112 ObjectNotFound → the number is free.
+        if (isset($result['ErrorCode']) && intval($result['ErrorCode']) === 112) {
+            return null;
+        }
+        return new WP_Error('pzh_hesabfa_api', sprintf(
+            '[%s] %s',
+            isset($result['ErrorCode']) ? $result['ErrorCode'] : '?',
+            (isset($result['ErrorMessage']) && $result['ErrorMessage'] !== '')
+                ? $result['ErrorMessage']
+                : __('خطای ناشناخته حسابفا', 'piazhen')
+        ));
     }
 
     /**
