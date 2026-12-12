@@ -1140,13 +1140,18 @@ function pzh_ajax_search() {
         while ($query->have_posts()) {
             $query->the_post();
             $product = wc_get_product(get_the_ID());
+            $in_stock = pzh_variable_has_stock($product);
             ?>
             <li class="search-results__item">
                 <a href="<?php the_permalink(); ?>">
                     <?php echo $product->get_image('pzh_product_thumb'); ?>
                     <div class="search-results__info">
                         <span class="search-results__name"><?php echo $product->get_name(); ?></span>
-                        <span class="search-results__price"><?php echo $product->get_price_html(); ?></span>
+                        <?php if ($in_stock): ?>
+                            <span class="search-results__price"><?php echo wc_price(pzh_get_product_price($product)); ?></span>
+                        <?php else: ?>
+                            <span class="search-results__stockout"><?php _e('ناموجود', 'piazhen'); ?></span>
+                        <?php endif; ?>
                     </div>
                 </a>
             </li>
@@ -1251,7 +1256,11 @@ add_action('wp_ajax_nopriv_pzh_get_cart_data', 'pzh_get_cart_data');
  * AJAX Add to Cart
  */
 function pzh_add_to_cart() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $product_id   = isset($_POST['product_id']) ? intval($_POST['product_id']) : 0;
     $quantity     = isset($_POST['quantity']) ? intval($_POST['quantity']) : 1;
@@ -1801,7 +1810,11 @@ function pzh_get_variation_picker_data($product) {
  * AJAX Remove from Cart
  */
 function pzh_remove_from_cart() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $cart_item_key = isset($_POST['cart_key']) ? sanitize_text_field($_POST['cart_key']) : '';
 
@@ -1821,7 +1834,11 @@ add_action('wp_ajax_nopriv_pzh_remove_from_cart', 'pzh_remove_from_cart');
  * AJAX Toggle Favorite
  */
 function pzh_toggle_favorite() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $product_id = isset($_POST['product_id']) ? intval($_POST['product_id']) : 0;
 
@@ -2181,7 +2198,11 @@ function pzh_cart_empty_html() {
  * AJAX Cart Actions (qty update, remove, apply/remove coupon)
  */
 function pzh_cart_ajax() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $cart_action = isset($_POST['cart_action']) ? sanitize_key($_POST['cart_action']) : '';
     $cart_key    = isset($_POST['cart_key']) ? sanitize_text_field(wp_unslash($_POST['cart_key'])) : '';
@@ -3315,7 +3336,11 @@ function pzh_auth_redirect_url() {
  * AJAX: request an OTP (also used for resend)
  */
 function pzh_auth_send_otp() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $phone = pzh_normalize_phone(isset($_POST['phone']) ? $_POST['phone'] : '');
     if (!$phone) {
@@ -3353,7 +3378,11 @@ add_action('wp_ajax_nopriv_pzh_auth_send_otp', 'pzh_auth_send_otp');
  * AJAX: verify the OTP — logs in existing users, sends new users to the profile step
  */
 function pzh_auth_verify_otp() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $phone = pzh_normalize_phone(isset($_POST['phone']) ? $_POST['phone'] : '');
     $code  = trim(sanitize_text_field(isset($_POST['code']) ? $_POST['code'] : ''));
@@ -3397,7 +3426,11 @@ add_action('wp_ajax_nopriv_pzh_auth_verify_otp', 'pzh_auth_verify_otp');
  * AJAX: create the account after OTP verification
  */
 function pzh_auth_register() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $phone = pzh_normalize_phone(isset($_POST['phone']) ? $_POST['phone'] : '');
     if (!$phone || !pzh_otp_is_verified($phone)) {
@@ -4872,7 +4905,11 @@ function pzh_render_magazine_grid($query, $page, $per_page) {
  * AJAX: newsletter subscription (stored in a site option — no plugin)
  */
 function pzh_newsletter_subscribe() {
-    check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    // Nonce enforced for logged-in users only: cached pages serve stale
+    // session-bound nonces to guests → check_ajax_referer() dies with 403.
+    if (is_user_logged_in()) {
+        check_ajax_referer('pzh_ajax_nonce', 'nonce');
+    }
 
     $email = isset($_POST['email']) ? sanitize_email(wp_unslash($_POST['email'])) : '';
     if (!$email || !is_email($email)) {

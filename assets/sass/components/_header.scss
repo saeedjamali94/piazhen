@@ -227,6 +227,12 @@
         }
     }
 
+    &__stockout {
+        font-size: 12px;
+        font-weight: 700;
+        color: $gray-500;
+    }
+
     &__all {
         display: block;
         text-align: center;
